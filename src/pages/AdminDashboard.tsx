@@ -5,8 +5,10 @@ import {
   BookOpen,
   Building2,
   CalendarClock,
+  Check,
   CheckCircle2,
   ClipboardEdit,
+  Copy,
   ExternalLink,
   GraduationCap,
   LayoutDashboard,
@@ -22,6 +24,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { db, formatHumanError } from '../lib/firebase';
 import {
   deleteFacultyMember,
@@ -90,21 +93,39 @@ export function AdminDashboard() {
 
   const [studentPortalUrl, setStudentPortalUrl] = useState(() => {
     try {
-      return window.localStorage.getItem('vc_student_portal_url') || '';
+      return (
+        window.localStorage.getItem('vc_student_portal_url') ||
+        'https://studentdashboard-beta-nine.vercel.app'
+      );
     } catch {
-      return '';
+      return 'https://studentdashboard-beta-nine.vercel.app';
     }
   });
   const [facultyPortalUrl, setFacultyPortalUrl] = useState(() => {
     try {
-      return window.localStorage.getItem('vc_faculty_portal_url') || '';
+      return (
+        window.localStorage.getItem('vc_faculty_portal_url') ||
+        'https://facultydashboard-iota.vercel.app'
+      );
     } catch {
-      return '';
+      return 'https://facultydashboard-iota.vercel.app';
     }
   });
 
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedConfig, setCopiedConfig] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleCopySharedConfig = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(firebaseConfig, null, 2));
+      setCopiedConfig(true);
+      notify('ok', 'Copied firebase-applet-config.json! Paste it into your Student and Faculty repos if they are out of sync.');
+      window.setTimeout(() => setCopiedConfig(false), 2500);
+    } catch {
+      notify('err', 'Could not copy automatically. Please copy firebase-applet-config.json from the project root.');
+    }
+  };
 
   const notify = (kind: 'ok' | 'err', text: string) => {
     setToast({ kind, text });
@@ -572,6 +593,24 @@ export function AdminDashboard() {
                     />
                   </div>
                 </div>
+
+                <div className="p-4 rounded-xl bg-[#0B1325] border border-blue-500/25 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="space-y-1 text-xs">
+                    <p className="font-semibold text-white">Shared Database ID (must match in Student &amp; Faculty GitHub repos)</p>
+                    <p className="text-slate-400 font-mono break-all">
+                      Project: <span className="text-blue-300">{firebaseConfig.projectId}</span> · Database:{' '}
+                      <span className="text-blue-300">{firebaseConfig.firestoreDatabaseId}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySharedConfig()}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    {copiedConfig ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedConfig ? 'Copied!' : 'Copy Config JSON'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -621,6 +660,7 @@ export function AdminDashboard() {
                         <th className="py-3 pr-4 font-medium">USN</th>
                         <th className="py-3 pr-4 font-medium">Name</th>
                         <th className="py-3 pr-4 font-medium">Class</th>
+                        <th className="py-3 pr-4 font-medium">Login Link</th>
                         <th className="py-3 pr-4 font-medium text-right">Attendance %</th>
                         <th className="py-3 pr-4 font-medium">Status</th>
                         <th className="py-3 text-right font-medium">Actions</th>
@@ -634,6 +674,15 @@ export function AdminDashboard() {
                             <td className="py-3 pr-4 font-mono text-white whitespace-nowrap">{stu.usn}</td>
                             <td className="py-3 pr-4 text-slate-200">{stu.fullName}</td>
                             <td className="py-3 pr-4 text-slate-300 whitespace-nowrap">{classLabel(stu.classId)}</td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              <span
+                                className={`text-xs font-medium ${
+                                  stu.uid ? 'text-emerald-400' : 'text-amber-400'
+                                }`}
+                              >
+                                {stu.uid ? 'Linked' : 'Needs Password'}
+                              </span>
+                            </td>
                             <td className="py-3 pr-4 font-mono text-emerald-400 text-right">
                               {stats ? `${stats.percentage}%` : '0%'}
                             </td>
@@ -731,6 +780,7 @@ export function AdminDashboard() {
                         <th className="py-3 pr-4 font-medium">Faculty ID</th>
                         <th className="py-3 pr-4 font-medium">Name</th>
                         <th className="py-3 pr-4 font-medium">Department</th>
+                        <th className="py-3 pr-4 font-medium">Login Link</th>
                         <th className="py-3 pr-4 font-medium text-right">Subjects</th>
                         <th className="py-3 pr-4 font-medium">Status</th>
                         <th className="py-3 text-right font-medium">Actions</th>
@@ -747,6 +797,15 @@ export function AdminDashboard() {
                             <td className="py-3 pr-4 text-slate-200">{fac.fullName}</td>
                             <td className="py-3 pr-4 text-slate-300">
                               {deptById.get(fac.departmentId)?.departmentCode || 'DEPT'}
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              <span
+                                className={`text-xs font-medium ${
+                                  fac.uid ? 'text-emerald-400' : 'text-amber-400'
+                                }`}
+                              >
+                                {fac.uid ? 'Linked' : 'Needs Password'}
+                              </span>
                             </td>
                             <td className="py-3 pr-4 font-mono text-slate-300 text-right">{subCount}</td>
                             <td className="py-3 pr-4 whitespace-nowrap">

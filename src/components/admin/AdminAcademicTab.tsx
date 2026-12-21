@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   createClassSection,
   createClassroom,
@@ -11,6 +11,9 @@ import {
   deleteDepartment,
   deleteSubject,
   deleteTimetableSlot,
+  updateClassroomGeofence,
+  updateSubject,
+  updateTimetableSlot,
 } from '../../services/firestoreService';
 import { formatHumanError } from '../../lib/firebase';
 import type {
@@ -57,20 +60,23 @@ export function AdminAcademicTab({
   const [clsSem, setClsSem] = useState(5);
   const [clsSec, setClsSec] = useState('A');
 
-  // Classroom form
+  // Classroom form (supports add & edit GPS geofence)
+  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
   const [roomName, setRoomName] = useState('');
   const [roomFloor, setRoomFloor] = useState('First Floor');
   const [roomLat, setRoomLat] = useState('15.1394');
   const [roomLng, setRoomLng] = useState('76.9214');
   const [roomRadius, setRoomRadius] = useState('50');
 
-  // Subject form
+  // Subject form (supports add & edit with cascade to timetable)
+  const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [subName, setSubName] = useState('');
   const [subCode, setSubCode] = useState('');
   const [subFacultyId, setSubFacultyId] = useState(faculty[0]?.id || '');
   const [subClassId, setSubClassId] = useState(classes[0]?.id || '');
 
-  // Timetable form
+  // Timetable form (supports add & edit)
+  const [editingTimetableId, setEditingTimetableId] = useState<string | null>(null);
   const [ttSubjectId, setTtSubjectId] = useState(subjects[0]?.id || '');
   const [ttRoomId, setTtRoomId] = useState(classrooms[0]?.id || '');
   const [ttDay, setTtDay] = useState(1);
@@ -124,8 +130,31 @@ export function AdminAcademicTab({
     }, 'Class section added.');
   };
 
-  const handleAddRoom = (e: FormEvent) => {
+  const resetRoomForm = () => {
+    setEditingRoomId(null);
+    setRoomName('');
+    setRoomFloor('First Floor');
+    setRoomLat('15.1394');
+    setRoomLng('76.9214');
+    setRoomRadius('50');
+  };
+
+  const handleSaveRoom = (e: FormEvent) => {
     e.preventDefault();
+    if (editingRoomId) {
+      void run(async () => {
+        await updateClassroomGeofence(editingRoomId, {
+          roomName: roomName.trim(),
+          floor: roomFloor.trim(),
+          latitude: Number(roomLat),
+          longitude: Number(roomLng),
+          allowedRadiusMeters: Number(roomRadius),
+          status: 'ACTIVE',
+        });
+        resetRoomForm();
+      }, 'Classroom geofence updated live.');
+      return;
+    }
     void run(async () => {
       await createClassroom({
         roomName: roomName.trim(),
@@ -134,14 +163,32 @@ export function AdminAcademicTab({
         longitude: Number(roomLng),
         allowedRadiusMeters: Number(roomRadius),
       });
-      setRoomName('');
+      resetRoomForm();
     }, 'Classroom added with GPS geofence.');
   };
 
-  const handleAddSubject = (e: FormEvent) => {
+  const resetSubjectForm = () => {
+    setEditingSubjectId(null);
+    setSubName('');
+    setSubCode('');
+  };
+
+  const handleSaveSubject = (e: FormEvent) => {
     e.preventDefault();
     const fId = subFacultyId || faculty[0]?.id || '';
     const cId = subClassId || classes[0]?.id || '';
+    if (editingSubjectId) {
+      void run(async () => {
+        await updateSubject(editingSubjectId, {
+          subjectName: subName,
+          subjectCode: subCode,
+          facultyId: fId,
+          classId: cId,
+        });
+        resetSubjectForm();
+      }, 'Subject updated and synced to all linked timetable slots in Faculty and Student portals.');
+      return;
+    }
     void run(async () => {
       await createSubject({
         subjectName: subName,
@@ -149,18 +196,39 @@ export function AdminAcademicTab({
         facultyId: fId,
         classId: cId,
       });
-      setSubName('');
-      setSubCode('');
+      resetSubjectForm();
     }, 'Subject added and assigned to faculty & class.');
   };
 
-  const handleAddTimetable = (e: FormEvent) => {
+  const resetTimetableForm = () => {
+    setEditingTimetableId(null);
+    setTtDay(1);
+    setTtStart('09:00');
+    setTtEnd('09:50');
+  };
+
+  const handleSaveTimetable = (e: FormEvent) => {
     e.preventDefault();
     const sId = ttSubjectId || subjects[0]?.id || '';
     const rId = ttRoomId || classrooms[0]?.id || '';
     const sub = subById.get(sId);
     if (!sub) {
       onNotify('err', 'Please create a subject first.');
+      return;
+    }
+    if (editingTimetableId) {
+      void run(async () => {
+        await updateTimetableSlot(editingTimetableId, {
+          subjectId: sId,
+          classroomId: rId,
+          facultyId: sub.facultyId,
+          classId: sub.classId,
+          dayOfWeek: Number(ttDay),
+          startTime: ttStart,
+          endTime: ttEnd,
+        });
+        resetTimetableForm();
+      }, 'Timetable slot updated live in the Faculty and Student portals.');
       return;
     }
     void run(async () => {
@@ -173,6 +241,7 @@ export function AdminAcademicTab({
         startTime: ttStart,
         endTime: ttEnd,
       });
+      resetTimetableForm();
     }, 'Timetable slot added. It now appears live in the Faculty and Student portals.');
   };
 
@@ -209,10 +278,23 @@ export function AdminAcademicTab({
       {subTab === 'timetable' && (
         <div className="space-y-5">
           <form
-            onSubmit={handleAddTimetable}
+            onSubmit={handleSaveTimetable}
             className="rounded-2xl bg-[#111C33] border border-slate-800 p-5 space-y-4"
           >
-            <h3 className="text-sm font-semibold text-white">Add Timetable Slot</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white">
+                {editingTimetableId ? 'Edit Timetable Slot' : 'Add Timetable Slot'}
+              </h3>
+              {editingTimetableId && (
+                <button
+                  type="button"
+                  onClick={resetTimetableForm}
+                  className="text-xs text-slate-400 hover:text-white inline-flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" /> Cancel edit
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <select
                 value={ttSubjectId || subjects[0]?.id || ''}
@@ -273,7 +355,7 @@ export function AdminAcademicTab({
                 className="min-h-[40px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                Add Slot
+                {editingTimetableId ? 'Save Slot' : 'Add Slot'}
               </button>
             </div>
           </form>
@@ -291,7 +373,7 @@ export function AdminAcademicTab({
                     <th className="py-2.5 pr-4 font-medium">Faculty</th>
                     <th className="py-2.5 pr-4 font-medium">Class</th>
                     <th className="py-2.5 pr-4 font-medium">Room</th>
-                    <th className="py-2.5 text-right font-medium">Remove</th>
+                    <th className="py-2.5 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
@@ -315,16 +397,33 @@ export function AdminAcademicTab({
                       <td className="py-2.5 pr-4 text-slate-300 whitespace-nowrap">
                         {roomById.get(slot.classroomId)?.roomName || 'Room'}
                       </td>
-                      <td className="py-2.5 text-right">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void run(() => deleteTimetableSlot(slot.id), 'Timetable slot deleted.')}
-                          className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
-                          aria-label="Delete timetable slot"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                      <td className="py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTimetableId(slot.id);
+                              setTtSubjectId(slot.subjectId);
+                              setTtRoomId(slot.classroomId);
+                              setTtDay(slot.dayOfWeek);
+                              setTtStart(slot.startTime);
+                              setTtEnd(slot.endTime);
+                            }}
+                            className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800"
+                            aria-label="Edit timetable slot"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void run(() => deleteTimetableSlot(slot.id), 'Timetable slot deleted.')}
+                            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
+                            aria-label="Delete timetable slot"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -339,10 +438,23 @@ export function AdminAcademicTab({
       {subTab === 'subjects' && (
         <div className="space-y-5">
           <form
-            onSubmit={handleAddSubject}
+            onSubmit={handleSaveSubject}
             className="rounded-2xl bg-[#111C33] border border-slate-800 p-5 space-y-4"
           >
-            <h3 className="text-sm font-semibold text-white">Add Subject &amp; Assign Faculty</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white">
+                {editingSubjectId ? 'Edit Subject & Reassign Faculty/Class' : 'Add Subject & Assign Faculty'}
+              </h3>
+              {editingSubjectId && (
+                <button
+                  type="button"
+                  onClick={resetSubjectForm}
+                  className="text-xs text-slate-400 hover:text-white inline-flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" /> Cancel edit
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <input
                 type="text"
@@ -392,7 +504,7 @@ export function AdminAcademicTab({
                 className="min-h-[40px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Add Subject
+                {editingSubjectId ? 'Save Subject' : 'Add Subject'}
               </button>
             </div>
           </form>
@@ -408,7 +520,7 @@ export function AdminAcademicTab({
                     <th className="py-2.5 pr-4 font-medium">Subject</th>
                     <th className="py-2.5 pr-4 font-medium">Assigned Faculty</th>
                     <th className="py-2.5 pr-4 font-medium">Class</th>
-                    <th className="py-2.5 text-right font-medium">Remove</th>
+                    <th className="py-2.5 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
@@ -420,16 +532,37 @@ export function AdminAcademicTab({
                         {facById.get(sub.facultyId)?.fullName || 'Unassigned'}
                       </td>
                       <td className="py-2.5 pr-4 text-slate-300">{classLabel(sub.classId)}</td>
-                      <td className="py-2.5 text-right">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void run(() => deleteSubject(sub.id), 'Subject deleted.')}
-                          className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
-                          aria-label="Delete subject"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                      <td className="py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSubjectId(sub.id);
+                              setSubName(sub.subjectName);
+                              setSubCode(sub.subjectCode);
+                              setSubFacultyId(sub.facultyId);
+                              setSubClassId(sub.classId);
+                            }}
+                            className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800"
+                            aria-label="Edit subject"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void run(
+                                () => deleteSubject(sub.id),
+                                'Subject and its linked timetable slots deleted.',
+                              )
+                            }
+                            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15"
+                            aria-label="Delete subject"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -567,8 +700,21 @@ export function AdminAcademicTab({
 
           {/* Classrooms */}
           <div className="rounded-2xl bg-[#111C33] border border-slate-800 p-5 space-y-4">
-            <h3 className="text-sm font-semibold text-white">Classrooms (GPS Geofence)</h3>
-            <form onSubmit={handleAddRoom} className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">
+                {editingRoomId ? 'Edit Classroom GPS' : 'Classrooms (GPS Geofence)'}
+              </h3>
+              {editingRoomId && (
+                <button
+                  type="button"
+                  onClick={resetRoomForm}
+                  className="text-[11px] text-slate-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            <form onSubmit={handleSaveRoom} className="space-y-2.5">
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="text"
@@ -620,7 +766,7 @@ export function AdminAcademicTab({
                 disabled={busy}
                 className="w-full min-h-[38px] px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
               >
-                Add Classroom
+                {editingRoomId ? 'Save Classroom' : 'Add Classroom'}
               </button>
             </form>
             <div className="divide-y divide-slate-800 text-xs">
@@ -630,15 +776,32 @@ export function AdminAcademicTab({
                     <strong className="text-white">{r.roomName}</strong> · {r.floor}{' '}
                     <span className="font-mono text-slate-400">({r.allowedRadiusMeters}m)</span>
                   </span>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void run(() => deleteClassroom(r.id), 'Classroom removed.')}
-                    className="text-rose-400 hover:text-rose-300"
-                    aria-label="Delete classroom"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="inline-flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRoomId(r.id);
+                        setRoomName(r.roomName);
+                        setRoomFloor(r.floor);
+                        setRoomLat(String(r.latitude));
+                        setRoomLng(String(r.longitude));
+                        setRoomRadius(String(r.allowedRadiusMeters));
+                      }}
+                      className="text-slate-300 hover:text-white"
+                      aria-label="Edit classroom"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void run(() => deleteClassroom(r.id), 'Classroom removed.')}
+                      className="text-rose-400 hover:text-rose-300"
+                      aria-label="Delete classroom"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

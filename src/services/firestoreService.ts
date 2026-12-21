@@ -1127,6 +1127,9 @@ export async function updateStudentByAdmin(
     departmentId: string;
     classId: string;
     uid?: string;
+    email?: string;
+    phone?: string;
+    passwordHash?: string;
   },
 ): Promise<void> {
   const cleanUid = data.uid?.trim() || '';
@@ -1143,6 +1146,28 @@ export async function updateStudentByAdmin(
       uid: cleanUid,
       updatedAt: serverTimestamp(),
     });
+    if (data.email || data.phone || data.passwordHash) {
+      const existingContact = await getDoc(
+        doc(db, 'students', studentId, 'private', 'contact'),
+      ).catch(() => null);
+      const prev = existingContact?.exists()
+        ? (existingContact.data() as { email?: string; phone?: string; passwordHash?: string })
+        : {};
+      const nextEmail = data.email?.trim().toLowerCase() || prev.email || '';
+      const nextPhone = data.phone?.trim() || prev.phone || '';
+      if (nextEmail && nextPhone) {
+        batch.set(doc(db, 'students', studentId, 'private', 'contact'), {
+          email: nextEmail,
+          phone: nextPhone,
+          ...(data.passwordHash
+            ? { passwordHash: data.passwordHash }
+            : prev.passwordHash
+              ? { passwordHash: prev.passwordHash }
+              : {}),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
     if (oldUid && oldUid !== cleanUid) {
       batch.delete(doc(db, 'students_by_uid', oldUid));
     }
@@ -1372,12 +1397,27 @@ export async function updateSubject(
     throw new Error('Subject code must be 2–24 alphanumeric characters.');
   }
   try {
-    await updateDoc(doc(db, 'subjects', id), {
+    // Cascade facultyId & classId changes to linked timetable slots atomically
+    // so Faculty and Student portals immediately reflect the reassignment.
+    const linkedSlots = await getDocs(
+      query(collection(db, 'timetable'), where('subjectId', '==', id), limit(200)),
+    ).catch(() => null);
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'subjects', id), {
       subjectName: cleanName,
       subjectCode: cleanCode,
       facultyId: data.facultyId,
       classId: data.classId,
     });
+    if (linkedSlots && !linkedSlots.empty) {
+      linkedSlots.docs.forEach((slotDoc) => {
+        batch.update(doc(db, 'timetable', slotDoc.id), {
+          facultyId: data.facultyId,
+          classId: data.classId,
+        });
+      });
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `subjects/${id}`);
   }
@@ -1385,7 +1425,17 @@ export async function updateSubject(
 
 export async function deleteSubject(id: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'subjects', id));
+    const linkedSlots = await getDocs(
+      query(collection(db, 'timetable'), where('subjectId', '==', id), limit(200)),
+    ).catch(() => null);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'subjects', id));
+    if (linkedSlots && !linkedSlots.empty) {
+      linkedSlots.docs.forEach((slotDoc) => {
+        batch.delete(doc(db, 'timetable', slotDoc.id));
+      });
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `subjects/${id}`);
   }
@@ -1709,9 +1759,16 @@ export async function manualCorrectAttendance(data: {
         updatedAt: serverTimestamp(),
       });
     } else {
+      let resolvedStudentUid = data.studentUid.trim();
+      if (!resolvedStudentUid) {
+        const stuSnap = await getDoc(doc(db, 'students', data.studentId)).catch(() => null);
+        if (stuSnap?.exists()) {
+          resolvedStudentUid = String((stuSnap.data() as { uid?: string }).uid || '').trim();
+        }
+      }
       await setDoc(ref, {
         studentId: data.studentId,
-        uid: data.studentUid || actorUid,
+        uid: resolvedStudentUid || actorUid,
         sessionId: data.sessionId,
         classId: data.classId,
         subjectId: data.subjectId,
